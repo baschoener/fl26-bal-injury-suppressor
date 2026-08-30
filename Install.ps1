@@ -24,8 +24,13 @@ $legacyModulePaths = @(
     'bal-injury-governor\bal-injury-governor.lua',
     'bal-injury-governor.lua'
 )
+$knownPreviousLuaHashes = @(
+    # Unpublished 0.9.0-beta release candidate: Sider 7.3.3 rejected its
+    # pcall-based initializer before either hook was written.
+    'FB69EEF54FD6F2B6231914C0DBBFDFF74EC5E2A6AF52369A5FF2486497EE3E59'
+)
 $sourceHashes = @{
-    $moduleLuaName = 'FB69EEF54FD6F2B6231914C0DBBFDFF74EC5E2A6AF52369A5FF2486497EE3E59'
+    $moduleLuaName = '9C43EA6A8358F826D40912DA2D230AAEFBD55153D12C9F9CC82ADFC1D5F1D512'
     $moduleIniName = '7439DAF683551CDA33033F79C55C073FF417CB3686AA0ED434D05714C7D83CD0'
 }
 
@@ -316,7 +321,9 @@ function Get-TargetState([string]$Target) {
     $iniFile = Join-Path $Target $moduleIniName
     if (-not (Test-Path -LiteralPath $luaFile -PathType Leaf) -or
         -not (Test-Path -LiteralPath $iniFile -PathType Leaf)) { return 'conflict' }
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $luaFile).Hash -ne $sourceHashes[$moduleLuaName]) {
+    $luaHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $luaFile).Hash
+    if ($luaHash -ne $sourceHashes[$moduleLuaName]) {
+        if ($knownPreviousLuaHashes -contains $luaHash) { return 'upgrade' }
         return 'conflict'
     }
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $iniFile).Hash -eq $sourceHashes[$moduleIniName]) {
@@ -483,21 +490,32 @@ Copy-Item -LiteralPath $setup.SiderIni -Destination $backupIni
 $manifest = [ordered]@{
     package = $displayName
     version = $releaseVersion
-    action = $(if ($Uninstall) { 'uninstall' } else { 'install' })
+    action = $(if ($Uninstall) { 'uninstall' } elseif ($targetState -eq 'upgrade') { 'upgrade' } else { 'install' })
     timestamp = (Get-Date).ToString('o')
     gameRoot = $resolvedGameRoot
     gameExeSha256 = $setup.GameHash
     siderIniSha256Before = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup.SiderIni).Hash
     canonicalLineBefore = $moduleState.Canonical.Count
     legacyLineBefore = $moduleState.Legacy.Count
+    targetStateBefore = $targetState
 }
 [IO.File]::WriteAllText(
     (Join-Path $backup 'manifest.json'),
     ($manifest | ConvertTo-Json -Depth 3),
     [Text.UTF8Encoding]::new($false))
 
+$backupModule = $null
+if ($targetState -eq 'upgrade') {
+    $backupModule = Join-Path $backup 'module.before'
+    New-Item -ItemType Directory -Path $backupModule | Out-Null
+    Copy-Item -LiteralPath (Join-Path $target $moduleLuaName) -Destination $backupModule
+    Copy-Item -LiteralPath (Join-Path $target $moduleIniName) -Destination $backupModule
+}
+
 $createdTarget = $false
+$updatedTarget = $false
 $stage = Join-Path $modulesRoot (".$moduleFolderName.installing-$PID")
+$upgradeStage = Join-Path $target (".$moduleLuaName.updating-$PID")
 try {
     if ($Uninstall) {
         $patchedIni = Set-ModuleEntry $setup.IniFile.Text $moduleState $true
@@ -527,6 +545,21 @@ try {
         }
         Move-Item -LiteralPath $stage -Destination $target
         $createdTarget = $true
+    } elseif ($targetState -eq 'upgrade') {
+        if (Test-Path -LiteralPath $upgradeStage) { throw "Upgrade staging path already exists: $upgradeStage" }
+        Copy-Item -LiteralPath (Join-Path $sourceDir $moduleLuaName) -Destination $upgradeStage
+        $stagedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $upgradeStage).Hash
+        if ($stagedHash -ne $sourceHashes[$moduleLuaName]) {
+            throw "Upgrade staging verification failed: $moduleLuaName"
+        }
+        $updatedTarget = $true
+        $replaceBackup = Join-Path $backupModule ($moduleLuaName + '.replace-backup')
+        [IO.File]::Replace($upgradeStage, (Join-Path $target $moduleLuaName), $replaceBackup)
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $target $moduleLuaName)).Hash -ne
+                $sourceHashes[$moduleLuaName]) {
+            throw "Upgraded file verification failed: $moduleLuaName"
+        }
+        Write-Host 'Upgraded the recognized release candidate and preserved its configuration.'
     }
 
     $patchedIni = Set-ModuleEntry $setup.IniFile.Text $moduleState $false
@@ -568,6 +601,17 @@ try {
             [void]$rollbackProblems.Add("new target cleanup failed: $($_.Exception.Message)")
         }
     }
+    if ($updatedTarget -and $backupModule) {
+        try {
+            $backupLua = Join-Path $backupModule $moduleLuaName
+            if (-not (Test-Path -LiteralPath $backupLua -PathType Leaf)) {
+                throw "Upgrade backup missing: $backupLua"
+            }
+            [IO.File]::Copy($backupLua, (Join-Path $target $moduleLuaName), $true)
+        } catch {
+            [void]$rollbackProblems.Add("upgraded module restore failed: $($_.Exception.Message)")
+        }
+    }
     if (Test-Path -LiteralPath $stage -PathType Container) {
         try {
             $resolvedStage = (Resolve-Path -LiteralPath $stage).Path
@@ -577,6 +621,17 @@ try {
             }
         } catch {
             [void]$rollbackProblems.Add("staging cleanup failed: $($_.Exception.Message)")
+        }
+    }
+    if (Test-Path -LiteralPath $upgradeStage -PathType Leaf) {
+        try {
+            $resolvedUpgradeStage = (Resolve-Path -LiteralPath $upgradeStage).Path
+            if ([IO.Path]::GetDirectoryName($resolvedUpgradeStage) -ieq $target -and
+                [IO.Path]::GetFileName($resolvedUpgradeStage) -like ".$moduleLuaName.updating-*") {
+                Remove-Item -LiteralPath $resolvedUpgradeStage -Force
+            }
+        } catch {
+            [void]$rollbackProblems.Add("upgrade staging cleanup failed: $($_.Exception.Message)")
         }
     }
     $restoreStatus = if ($iniRestored) {

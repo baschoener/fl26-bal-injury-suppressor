@@ -149,9 +149,10 @@ Counters are shared across both hook types and all affected players, and reset w
 | Recoverable and forced-substitution setter intervention | Confirmed with the live prototype |
 | Sider 7.3.3 module initialization and overlay | Confirmed on the earlier equivalent test build |
 | Default 10% live recoverable path: one passed roll and one suppressed roll | Confirmed on the earlier equivalent test build; the passed event produced a 5-day injury |
-| Lua syntax, fresh/disabled initialization, signature guard | Passed offline on this package source |
+| Lua syntax, fresh/disabled initialization, signature guard | Passed offline on this package source inside a Sider 7.3.3-compatible restricted environment |
 | Absolute x64 trampolines and displaced-instruction replay | Passed offline disassembly verification |
-| Partial second-hook write rollback | Passed injected-failure simulation |
+| Single-copy same-page two-hook installation | Passed Sider-faithful protection-failure and ownership-checked rollback simulations |
+| Restricted-global compatibility (`pcall`/`xpcall` unavailable) | Passed regression simulation matching Sider 7.3.3 |
 | 1,000,000-roll distribution sanity check | Passed: 9.9763% at a 10% gate |
 | Exact packaged source in a live match after release hardening | Pending beta test |
 | Serious path through this exact packaged source | Pending beta test |

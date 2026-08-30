@@ -18,6 +18,8 @@ local RECOVERABLE_RVA = 0x481F89
 -- complete game instructions covered by the stolen spans in our trampolines.
 local SERIOUS_STOLEN_LEN = 15
 local RECOVERABLE_STOLEN_LEN = 19
+local RECOVERABLE_HOOK_OFFSET = RECOVERABLE_RVA - SERIOUS_RVA
+local HOOK_SPAN_LEN = RECOVERABLE_HOOK_OFFSET + RECOVERABLE_STOLEN_LEN
 local SERIOUS_RETURN_RVA = SERIOUS_RVA + SERIOUS_STOLEN_LEN
 local RECOVERABLE_RETURN_RVA = RECOVERABLE_RVA + RECOVERABLE_STOLEN_LEN
 local CAVE_SIZE = 0x400
@@ -161,8 +163,12 @@ local function make_absolute_jump(target, total_length)
 end
 
 local function guard_supported_build(serious_site, recoverable_site)
-    if RECOVERABLE_RVA - SERIOUS_RVA ~= 0x506 then
+    if RECOVERABLE_HOOK_OFFSET ~= 0x506 then
         error("internal hook-distance guard failed")
+    end
+    if math.floor(SERIOUS_RVA / 0x1000)
+            ~= math.floor((RECOVERABLE_RVA + RECOVERABLE_STOLEN_LEN - 1) / 0x1000) then
+        error("internal hook-page guard failed")
     end
 
     local serious_context = memory.read(serious_site - 14, #SERIOUS_CONTEXT)
@@ -179,35 +185,20 @@ local function guard_supported_build(serious_site, recoverable_site)
     end
 end
 
-local function restore_hook_sites(
-        serious_site, serious_original, recoverable_site, recoverable_original)
-    local problems = {}
-
-    local serious_ok, serious_error = pcall(memory.write, serious_site, serious_original)
-    if not serious_ok then
-        problems[#problems + 1] = "serious restore write failed: " .. tostring(serious_error)
+local function restore_span_if_owned(site, patch, original)
+    local current = memory.read(site, #patch)
+    if current == original then
+        return true, "already original"
+    end
+    if current ~= patch then
+        return false, "current bytes are not owned by this module"
     end
 
-    local recoverable_ok, recoverable_error =
-        pcall(memory.write, recoverable_site, recoverable_original)
-    if not recoverable_ok then
-        problems[#problems + 1] =
-            "recoverable restore write failed: " .. tostring(recoverable_error)
+    memory.write(site, original)
+    if memory.read(site, #original) ~= original then
+        return false, "restore readback mismatch"
     end
-
-    local verify_ok, verify_error = pcall(function()
-        if memory.read(serious_site, #serious_original) ~= serious_original then
-            error("serious bytes did not restore")
-        end
-        if memory.read(recoverable_site, #recoverable_original) ~= recoverable_original then
-            error("recoverable bytes did not restore")
-        end
-    end)
-    if not verify_ok then
-        problems[#problems + 1] = "restore verification failed: " .. tostring(verify_error)
-    end
-
-    return #problems == 0, table.concat(problems, "; ")
+    return true, "restored"
 end
 
 local function initialize_cave(cave, pass_percent, serious_return, recoverable_return)
@@ -238,42 +229,22 @@ local function install_hooks(base, serious_site, recoverable_site, pass_percent)
     local serious_patch = make_absolute_jump(cave + SERIOUS_STUB_OFFSET, SERIOUS_STOLEN_LEN)
     local recoverable_patch = make_absolute_jump(cave + RECOVERABLE_STUB_OFFSET, RECOVERABLE_STOLEN_LEN)
     -- Recheck after cave construction, immediately before touching game code.
-    -- Snapshot both instruction-aligned spans, install them with protected
-    -- writes, and restore both originals if either write or verification fails.
+    -- Sider 7.3.3 intentionally omits pcall/xpcall from module sandboxes.
+    -- Both sites share one executable page, so install them as one preserved
+    -- span: memory.write protects the complete span before its single copy.
+    -- A protection error therefore changes no instruction bytes, while a
+    -- returned write can be verified and ownership-checked as one owned span.
     guard_supported_build(serious_site, recoverable_site)
-    local serious_original = memory.read(serious_site, SERIOUS_STOLEN_LEN)
-    local recoverable_original = memory.read(recoverable_site, RECOVERABLE_STOLEN_LEN)
+    local hook_span_original = memory.read(serious_site, HOOK_SPAN_LEN)
+    local hook_span_patch = serious_patch
+        .. hook_span_original:sub(SERIOUS_STOLEN_LEN + 1, RECOVERABLE_HOOK_OFFSET)
+        .. recoverable_patch
+    assert(#hook_span_patch == HOOK_SPAN_LEN, "internal hook span length mismatch")
 
-    local serious_ok, serious_error = pcall(memory.write, serious_site, serious_patch)
-    if not serious_ok then
-        local restored, restore_error = restore_hook_sites(
-            serious_site, serious_original, recoverable_site, recoverable_original)
-        error(string.format(
-            "serious hook write failed; rollback %s: %s%s",
-            restored and "verified" or "FAILED",
-            tostring(serious_error),
-            restored and "" or "; " .. restore_error))
-    end
-
-    local recoverable_ok, recoverable_error =
-        pcall(memory.write, recoverable_site, recoverable_patch)
-    if not recoverable_ok then
-        local restored, restore_error = restore_hook_sites(
-            serious_site, serious_original, recoverable_site, recoverable_original)
-        error(string.format(
-            "recoverable hook write failed; rollback %s: %s%s",
-            restored and "verified" or "FAILED",
-            tostring(recoverable_error),
-            restored and "" or "; " .. restore_error))
-    end
-
-    local verify_ok, verified_or_error = pcall(function()
-        return memory.read(serious_site, SERIOUS_STOLEN_LEN) == serious_patch
-            and memory.read(recoverable_site, RECOVERABLE_STOLEN_LEN) == recoverable_patch
-    end)
-    if not verify_ok or not verified_or_error then
-        local restored, restore_error = restore_hook_sites(
-            serious_site, serious_original, recoverable_site, recoverable_original)
+    memory.write(serious_site, hook_span_patch)
+    if memory.read(serious_site, HOOK_SPAN_LEN) ~= hook_span_patch then
+        local restored, restore_error = restore_span_if_owned(
+            serious_site, hook_span_patch, hook_span_original)
         error(string.format(
             "hook verification failed; rollback %s%s",
             restored and "verified" or "FAILED",

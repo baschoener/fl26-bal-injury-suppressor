@@ -20,6 +20,10 @@ BASE = 0x140000000
 CAVE = 0x02400000  # deliberately farther than rel32 range from FL_2026.exe
 SERIOUS_RVA = 0x481A83
 RECOVERABLE_RVA = 0x481F89
+SERIOUS_STOLEN_LEN = 15
+RECOVERABLE_STOLEN_LEN = 19
+RECOVERABLE_OFFSET = RECOVERABLE_RVA - SERIOUS_RVA
+HOOK_SPAN_LEN = RECOVERABLE_OFFSET + RECOVERABLE_STOLEN_LEN
 
 SERIOUS_CONTEXT = bytes.fromhex(
     "83 bc d3 cc 0d 00 00 03 75 5d 4b 8d 0c 40 "
@@ -46,18 +50,30 @@ class MockMemory:
         self,
         lua: LuaRuntime,
         mutate_serious: bool = False,
-        fail_once_at: int | None = None,
+        fail_before_copy_at: int | None = None,
+        misread_after_write_at: int | None = None,
     ) -> None:
         self.lua = lua
         self.data: dict[int, int] = {}
         self.allocations = 0
         self.logs: list[str] = []
         self.writes: list[tuple[int, int]] = []
-        self.fail_once_at = fail_once_at
+        self.fail_before_copy_at = fail_before_copy_at
+        self.misread_after_write_at = misread_after_write_at
+        self._misread_at: int | None = None
+        self._misread_length: int | None = None
+        self._put(
+            BASE + SERIOUS_RVA,
+            bytes((offset * 37 + 11) & 0xFF for offset in range(HOOK_SPAN_LEN)),
+        )
         self._put(BASE + SERIOUS_RVA - 14, SERIOUS_CONTEXT)
         self._put(BASE + RECOVERABLE_RVA - 14, RECOVERABLE_CONTEXT)
         if mutate_serious:
             self.data[BASE + SERIOUS_RVA] ^= 1
+        self.hook_span_original = bytes(
+            self.data.get(BASE + SERIOUS_RVA + offset, 0)
+            for offset in range(HOOK_SPAN_LEN)
+        )
 
     def _put(self, address: int, data: bytes) -> None:
         for offset, byte in enumerate(data):
@@ -66,17 +82,29 @@ class MockMemory:
     def read(self, address: float, length: float) -> str:
         start = int(address)
         count = int(length)
-        return latin1(bytes(self.data.get(start + i, 0) for i in range(count)))
+        payload = bytes(self.data.get(start + i, 0) for i in range(count))
+        if (
+            self._misread_length is not None
+            and start == self._misread_at
+            and count == self._misread_length
+        ):
+            self._misread_at = None
+            self._misread_length = None
+            payload = bytes([payload[0] ^ 1]) + payload[1:]
+        return latin1(payload)
 
     def write(self, address: float, value: str) -> None:
         start = int(address)
         payload = raw(value)
         self.writes.append((start, len(payload)))
-        if self.fail_once_at == start:
-            self.fail_once_at = None
-            self._put(start, payload[: max(1, len(payload) // 2)])
-            raise RuntimeError("injected partial write failure")
+        if self.fail_before_copy_at == start:
+            self.fail_before_copy_at = None
+            raise RuntimeError("injected protection failure before copy")
         self._put(start, payload)
+        if self.misread_after_write_at == start:
+            self.misread_after_write_at = None
+            self._misread_at = start
+            self._misread_length = len(payload)
 
     def safe_search(self, value: str, start: float, finish: float):
         needle = raw(value)
@@ -140,14 +168,62 @@ class MockMemory:
         )
 
 
+def sider_environment(lua: LuaRuntime, memory: MockMemory):
+    """Build the restricted module environment exposed by Sider 7.3.3."""
+    globals_ = lua.globals()
+    environment = lua.table()
+    for name in (
+        "assert",
+        "table",
+        "pairs",
+        "ipairs",
+        "string",
+        "math",
+        "tonumber",
+        "tostring",
+        "unpack",
+        "error",
+        "_VERSION",
+        "type",
+        "io",
+        "collectgarbage",
+        "jit",
+    ):
+        value = globals_[name]
+        if value is not None:
+            environment[name] = value
+    if environment["unpack"] is None:
+        environment["unpack"] = globals_.table["unpack"]
+
+    restricted_os = lua.table()
+    for name in ("time", "clock", "date"):
+        restricted_os[name] = globals_.os[name]
+    environment.os = restricted_os
+    environment.memory = memory.lua_table()
+    environment.log = memory.logs.append
+    environment._G = environment
+    assert environment["pcall"] is None
+    assert environment["xpcall"] is None
+    return environment
+
+
+def execute_module(lua: LuaRuntime, environment):
+    loader = lua.eval(
+        """function(source, environment)
+            local chunk, message = load(source, "@FL26-BAL-Injury-Suppressor.lua", "t", environment)
+            if not chunk then error(message) end
+            return chunk()
+        end"""
+    )
+    return loader(MODULE.read_text(encoding="utf-8"), environment)
+
+
 def load_and_init(
     lua: LuaRuntime,
     memory: MockMemory,
     enabled: bool | None = None,
     config_text: str | None = None,
 ):
-    lua.globals().memory = memory.lua_table()
-    lua.globals().log = memory.logs.append
     callbacks: dict[str, object] = {}
 
     def register(name, function) -> None:
@@ -160,7 +236,7 @@ def load_and_init(
                 "register": register,
             }
         )
-        module = lua.execute(MODULE.read_text(encoding="utf-8"))
+        module = execute_module(lua, sider_environment(lua, memory))
         module["init"](ctx)
         return module, callbacks
 
@@ -198,12 +274,15 @@ def verify_native_code(memory: MockMemory) -> None:
     assert struct.unpack("<Q", raw(memory.read(CAVE + 0x318, 8)))[0] == BASE + 0x481A92
     assert struct.unpack("<Q", raw(memory.read(CAVE + 0x320, 8)))[0] == BASE + 0x481F9C
     assert struct.unpack("<I", raw(memory.read(CAVE + 0x314, 4)))[0] == 10
+    hook_span = raw(memory.read(BASE + SERIOUS_RVA, HOOK_SPAN_LEN))
+    assert hook_span[SERIOUS_STOLEN_LEN:RECOVERABLE_OFFSET] == (
+        memory.hook_span_original[SERIOUS_STOLEN_LEN:RECOVERABLE_OFFSET]
+    )
     game_writes = [
         item for item in memory.writes if BASE <= item[0] < BASE + 0x10000000
     ]
     assert game_writes == [
-        (BASE + SERIOUS_RVA, 15),
-        (BASE + RECOVERABLE_RVA, 19),
+        (BASE + SERIOUS_RVA, HOOK_SPAN_LEN),
     ], game_writes
 
     md = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -281,23 +360,46 @@ def main() -> int:
         raise AssertionError("changed executable unexpectedly accepted")
     assert bad_memory.allocations == 0
 
-    # A partial failure while installing the second hook must restore both
-    # instruction spans before surfacing the initialization error.
+    # Sider's memory.write performs every protection check before one copy. A
+    # protection failure on our combined span must therefore leave it intact.
+    failed_write_lua = LuaRuntime(unpack_returned_tuples=True, encoding="latin-1")
+    failed_write_memory = MockMemory(
+        failed_write_lua,
+        fail_before_copy_at=BASE + SERIOUS_RVA,
+    )
+    hook_span_before = raw(
+        failed_write_memory.read(BASE + SERIOUS_RVA, HOOK_SPAN_LEN)
+    )
+    try:
+        load_and_init(failed_write_lua, failed_write_memory)
+    except (LuaError, RuntimeError) as error:
+        assert "injected protection failure before copy" in str(error)
+    else:
+        raise AssertionError("injected protection failure unexpectedly succeeded")
+    assert (
+        raw(failed_write_memory.read(BASE + SERIOUS_RVA, HOOK_SPAN_LEN))
+        == hook_span_before
+    )
+
+    # Force the verification-failure path with one transient false read. The
+    # ownership check then sees the exact completed patch and must restore the
+    # entire original span before the module surfaces the error.
     rollback_lua = LuaRuntime(unpack_returned_tuples=True, encoding="latin-1")
     rollback_memory = MockMemory(
         rollback_lua,
-        fail_once_at=BASE + RECOVERABLE_RVA,
+        misread_after_write_at=BASE + SERIOUS_RVA,
     )
-    serious_before = raw(rollback_memory.read(BASE + SERIOUS_RVA, 15))
-    recoverable_before = raw(rollback_memory.read(BASE + RECOVERABLE_RVA, 19))
+    hook_span_before = raw(rollback_memory.read(BASE + SERIOUS_RVA, HOOK_SPAN_LEN))
     try:
         load_and_init(rollback_lua, rollback_memory)
     except LuaError as error:
         assert "rollback verified" in str(error)
     else:
-        raise AssertionError("injected hook-write failure unexpectedly succeeded")
-    assert raw(rollback_memory.read(BASE + SERIOUS_RVA, 15)) == serious_before
-    assert raw(rollback_memory.read(BASE + RECOVERABLE_RVA, 19)) == recoverable_before
+        raise AssertionError("injected readback failure unexpectedly succeeded")
+    assert (
+        raw(rollback_memory.read(BASE + SERIOUS_RVA, HOOK_SPAN_LEN))
+        == hook_span_before
+    )
 
     # Both documented endpoint thresholds must reach the native cave intact.
     for percent in (0, 100):
@@ -346,12 +448,14 @@ def main() -> int:
 
     verify_rng()
     print("Lua syntax: OK")
+    print("Sider 7.3.3 restricted-global sandbox: OK")
     print("Fresh install simulation: OK")
     print("Absolute trampoline and displaced-instruction layout: OK")
     print("Disabled hot-reload fail-closed guard: OK")
     print("Fresh disabled launch: OK")
     print("Unsupported-build fail-closed guard: OK")
-    print("Partial hook-write rollback: OK")
+    print("Single-span protection failure leaves code unchanged: OK")
+    print("Ownership-checked span rollback: OK")
     print("Native pass-branch direction: OK")
     print("0% and 100% cave thresholds: OK")
     print("Malformed configuration fail-closed guard: OK")

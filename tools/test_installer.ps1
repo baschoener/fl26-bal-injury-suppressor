@@ -3,7 +3,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$KnownGoodGameRoot
+    [string]$KnownGoodGameRoot,
+
+    [string]$PreviousModuleLua
 )
 
 $ErrorActionPreference = 'Stop'
@@ -102,6 +104,45 @@ Assert-True ([IO.File]::ReadAllText($newConfig) -eq $legacyConfig) 'legacy confi
 $before = Get-BackupCount $migration
 Assert-True ((Invoke-Package $migration) -eq 0) 'configured idempotent rerun failed'
 Assert-True ((Get-BackupCount $migration) -eq $before) 'idempotent rerun created a backup'
+
+# A recognized pre-release Lua build must upgrade atomically while preserving
+# its user configuration. Supply the historical module explicitly so this
+# local integration test does not embed obsolete runtime code in the repo.
+if (-not [string]::IsNullOrWhiteSpace($PreviousModuleLua)) {
+    $previous = (Resolve-Path -LiteralPath $PreviousModuleLua).Path
+    $previousHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $previous).Hash
+    $installerText = [IO.File]::ReadAllText($installer)
+    Assert-True ($installerText.Contains($previousHash)) 'supplied previous Lua hash is not recognized by installer'
+
+    $upgrade = New-Fixture 'recognized-upgrade' ($baseSettings + "`r`n" + $canonicalLine + "`r`n")
+    $upgradeTarget = Join-Path $upgrade 'SiderAddons\modules\FL26-BAL-Injury-Suppressor'
+    New-Item -ItemType Directory -Path $upgradeTarget -Force | Out-Null
+    Copy-Item -LiteralPath $previous -Destination (Join-Path $upgradeTarget 'FL26-BAL-Injury-Suppressor.lua')
+    [IO.File]::WriteAllText(
+        (Join-Path $upgradeTarget 'FL26-BAL-Injury-Suppressor.ini'),
+        $legacyConfig,
+        [Text.UTF8Encoding]::new($false))
+
+    Assert-True ((Invoke-Package $upgrade) -eq 0) 'recognized previous build did not upgrade'
+    $currentSource = Join-Path $publicRoot 'modules\FL26-BAL-Injury-Suppressor\FL26-BAL-Injury-Suppressor.lua'
+    $installedLua = Join-Path $upgradeTarget 'FL26-BAL-Injury-Suppressor.lua'
+    Assert-True (
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $installedLua).Hash -eq
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $currentSource).Hash
+    ) 'upgrade did not install the current Lua'
+    Assert-True (
+        [IO.File]::ReadAllText((Join-Path $upgradeTarget 'FL26-BAL-Injury-Suppressor.ini')) -eq $legacyConfig
+    ) 'upgrade did not preserve the configuration'
+
+    $upgradeBackups = @(Get-ChildItem -LiteralPath (Join-Path $upgrade 'SiderAddons\_mod_backups') -Directory)
+    Assert-True ($upgradeBackups.Count -eq 1) 'upgrade did not create exactly one backup'
+    $backedUpLua = Join-Path $upgradeBackups[0].FullName 'module.before\FL26-BAL-Injury-Suppressor.lua'
+    Assert-True ((Get-FileHash -Algorithm SHA256 -LiteralPath $backedUpLua).Hash -eq $previousHash) 'upgrade backup does not contain the previous Lua'
+
+    $before = Get-BackupCount $upgrade
+    Assert-True ((Invoke-Package $upgrade) -eq 0) 'upgraded idempotent rerun failed'
+    Assert-True ((Get-BackupCount $upgrade) -eq $before) 'upgraded idempotent rerun created a backup'
+}
 
 # Unquoted canonical syntax must be recognized by the uninstaller wrapper.
 $migrationText = [IO.File]::ReadAllText($migrationIni)

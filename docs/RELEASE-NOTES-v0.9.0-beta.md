@@ -12,6 +12,8 @@ This first public beta reduces the two observed in-match injury-commit paths to 
 
 The installer intentionally refuses other executable hashes or Sider versions. Standalone PES 2021 compatibility is not claimed.
 
+The packaged module is verified inside a Sider 7.3.3-compatible restricted Lua environment. Its two hook sites are written together in one preserved same-page copy; it does not depend on sandboxed-out `pcall` or `xpcall` globals.
+
 ## Important beta limitations
 
 - The hooks are match-wide, not limited to the BAL player.
