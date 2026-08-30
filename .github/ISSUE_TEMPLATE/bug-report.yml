@@ -1,0 +1,53 @@
+name: Bug report
+description: Report an FL26 BAL Injury Suppressor problem or compatibility result.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach game executables, saves, Sider binaries, or other copyrighted game files.
+  - type: input
+    id: game_hash
+    attributes:
+      label: FL_2026.exe SHA-256
+      description: Run `Get-FileHash -Algorithm SHA256 .\FL_2026.exe` in PowerShell.
+      placeholder: 64-character SHA-256 value
+    validations:
+      required: true
+  - type: input
+    id: sider_version
+    attributes:
+      label: Sider version
+      placeholder: 7.3.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Module configuration
+      description: Paste enabled, pass_percent, and show_overlay values.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened?
+      description: Include the overlay roll/counters and any post-match injury result.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant sider.log lines
+      render: text
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Confirmation
+      options:
+        - label: I fully restarted the game after changing the module or configuration.
+          required: true
+        - label: I did not run a Cheat Engine injury script at the same time.
+          required: true
