@@ -20,6 +20,6 @@ The packaged module is verified inside a Sider 7.3.3-compatible restricted Lua e
 - Only two observed in-match injury setters are covered.
 - All affected players and both hook types share one RNG sequence.
 - Suppressing a player's first injury may leave that player immune for the remainder of the match, making the observed injury rate lower than the configured percentage.
-- The exact hardened release source still requires final live-match smoke testing before this release is published.
+- The exact fixed runtime has been installed on the supported setup and its Sider initialization and overlay were confirmed live. The full serious/recoverable path and endpoint matrix remains ongoing beta validation.
 
 Download `FL26-BAL-Injury-Suppressor-v0.9.0-beta.zip` and verify it with the accompanying `.zip.sha256` file. Do not use GitHub's automatically generated source-code archive as the installer package.

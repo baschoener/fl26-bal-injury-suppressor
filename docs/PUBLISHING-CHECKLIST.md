@@ -1,6 +1,6 @@
 # Publishing checklist
 
-Do not publish the `0.9.0-beta` archive until the applicable items below are complete.
+This checklist separates the confirmed public-beta baseline from follow-up testing required before a stable release. Unchecked live-behavior items remain disclosed beta limitations.
 
 ## Identity and rights
 
@@ -12,6 +12,7 @@ Do not publish the `0.9.0-beta` archive until the applicable items below are com
 
 ## Live behavior
 
+- [x] Confirm Sider initialization and overlay on the exact fixed runtime installed from the release package.
 - [ ] Test one recoverable event that passes on the exact packaged source.
 - [ ] Test one recoverable event that is suppressed on the exact packaged source.
 - [ ] Test the serious/forced-substitution path on the exact packaged source.

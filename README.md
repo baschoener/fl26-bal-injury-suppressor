@@ -147,7 +147,7 @@ Counters are shared across both hook types and all affected players, and reset w
 |---|---|
 | Two injury setter locations identified on the supported executable | Confirmed in live Cheat Engine investigation |
 | Recoverable and forced-substitution setter intervention | Confirmed with the live prototype |
-| Sider 7.3.3 module initialization and overlay | Confirmed on the earlier equivalent test build |
+| Sider 7.3.3 module initialization and overlay | Confirmed on the exact fixed runtime installed from the release package |
 | Default 10% live recoverable path: one passed roll and one suppressed roll | Confirmed on the earlier equivalent test build; the passed event produced a 5-day injury |
 | Lua syntax, fresh/disabled initialization, signature guard | Passed offline on this package source inside a Sider 7.3.3-compatible restricted environment |
 | Absolute x64 trampolines and displaced-instruction replay | Passed offline disassembly verification |
