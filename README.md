@@ -6,7 +6,7 @@
 
 **Author:** [Baschoener](https://github.com/baschoener)
 
-**Status:** Beta release candidate for one exact Football Life 26 executable build
+**Status:** Public beta for one exact Football Life 26 executable build
 
 Football Life 26 BAL Injury Suppressor is a runtime-only Sider module for Football Life 26's PES 2021-based gameplay runtime. It is designed to intercept the two in-match injury-commit paths identified during Be a Legend testing: the recoverable/continue-playing path and the serious/forced-substitution path.
 
@@ -154,7 +154,7 @@ Counters are shared across both hook types and all affected players, and reset w
 | Single-copy same-page two-hook installation | Passed Sider-faithful protection-failure and ownership-checked rollback simulations |
 | Restricted-global compatibility (`pcall`/`xpcall` unavailable) | Passed regression simulation matching Sider 7.3.3 |
 | 1,000,000-roll distribution sanity check | Passed: 9.9763% at a 10% gate |
-| Exact packaged source in a live match after release hardening | Pending beta test |
+| Recoverable pass/suppress injury outcomes through this exact packaged source | Pending beta test |
 | Serious path through this exact packaged source | Pending beta test |
 | Live `pass_percent = 0` and `100` endpoints | Pending beta test |
 | AI players, other game modes, later Sider versions | Not comprehensively tested |

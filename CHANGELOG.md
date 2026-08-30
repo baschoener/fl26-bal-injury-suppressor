@@ -13,4 +13,4 @@
 - Documented match-wide scope, first-suppression immunity behavior, restart requirements, and current validation limits.
 - Prepared the public beta repository and release archive under the Baschoener author identity and MIT License.
 
-This is a beta release candidate. No standalone PES 2021 compatibility is claimed.
+This is a beta release. No standalone PES 2021 compatibility is claimed.
