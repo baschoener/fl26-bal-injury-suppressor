@@ -8,42 +8,24 @@
 
 **Status:** Public beta for one exact Football Life 26 executable build
 
-Football Life 26 BAL Injury Suppressor is a runtime-only Sider module for Football Life 26's PES 2021-based gameplay runtime. It is designed to intercept the two in-match injury-commit paths identified during Be a Legend testing: the recoverable/continue-playing path and the serious/forced-substitution path.
+Football Life 26's Be a Legend mode can make injuries feel disproportionately frequent and punishing. Hard tackles can lead to repeated injury events, forced substitutions, and unavailable days, especially after the player has already picked up a knock. This mod keeps injuries possible, but makes them much less common.
 
-The module temporarily patches the running game process. It does **not** modify the `FL_2026.exe` file, EDIT data, or a BAL save on disk.
+With its default settings, the mod gives each in-match injury it catches a 10% chance to happen normally and suppresses the other 90%. Put simply, roughly **9 out of every 10 caught injuries are blocked**, while about **1 out of 10 can still affect the match and your BAL career**. Each result is random, so a short run will not always produce an exact 9-to-1 split.
 
-## Important scope warning
+## What to expect
 
-Despite the BAL name, the hooks are **match-wide**, not restricted to the created BAL player. Any player or game mode that reaches either intercepted setter can be affected. BAL behavior has been tested most closely; AI-player and other-mode behavior is not comprehensively validated.
+- The mod targets both recoverable injuries and serious injuries that would force a substitution.
+- A passed injury behaves normally, including its usual animation, substitution, or post-match unavailable days.
+- When suppression succeeds, the expected result is that play continues without that injury being applied.
+- The default chance is random for every intercepted injury; it is not a counter that guarantees every tenth injury.
+- The pass chance can be changed from `0%` to `100%` in the configuration file.
 
-The module covers two observed in-match injury paths. It does not claim to control every possible injury source, including training, scheduled, or other non-match injuries.
+## Before you install
 
-## How the probability works
-
-Each intercepted setter call advances one shared xorshift32 pseudorandom state and produces a draw from `0` to `99`. The state is initialized from the CPU timestamp counter on the first intercepted call, so a newly started game process receives a newly seeded sequence.
-
-With the default `pass_percent = 10`:
-
-- rolls `0` through `9` allow the stock injury commit;
-- rolls `10` through `99` suppress that commit.
-
-This is a nominal 10% pass chance per intercepted call. It is **not** an every-tenth-event counter, has no pity rule, and does not guarantee an exact 1-in-10 ratio in a short session. Both hook types and all affected players share the same pseudorandom sequence.
-
-In limited BAL testing, suppressing a player's first injury commit sometimes left that player effectively immune to later injury commits for the rest of the match. The engine-side cause is not fully proven, so the observed injury rate can be lower than the configured pass percentage.
-
-## Compatibility
-
-| Component | Tested requirement |
-|---|---|
-| Game | SP Football Life 2026 |
-| Executable version | `FL_2026.exe` `26.2.0.3` |
-| Executable SHA-256 | `9EE0C30651E5E3C37E3D308FB8224F5FEA135CD8E929DEE2CDDCA6E041836281` |
-| Platform | Windows x64 |
-| Sider | `7.3.3` (`7.3.3.0` file version) |
-
-The SHA-256 is the authoritative build identifier; the version label alone is not sufficient. Other Football Life executables and all other Sider versions are untested. The installer refuses any executable hash or Sider file version other than the exact combination above. The module also validates wider byte signatures at both hook sites and fails closed if either does not match.
-
-PES 2021 is mentioned only to describe Football Life 26's technical foundation. This beta does not claim standalone PES 2021 compatibility.
+- This public beta supports one exact Football Life 26 build on Windows x64 with Sider 7.3.3. The installer checks compatibility and refuses unsupported files.
+- Despite the BAL name, the filter currently applies **match-wide**, so injuries to other players can also be affected.
+- The mod covers the two observed injury outcomes caused during matches. It does not claim to control training, scheduled, or every other possible injury source.
+- It is intended only for local, offline play.
 
 ## Download
 
@@ -126,20 +108,57 @@ show_overlay = 1
 - `pass_percent`: integer from `0` to `100`. `0` suppresses every intercepted commit; `100` passes every intercepted commit to the stock game.
 - `show_overlay`: `1` registers the Sider overlay line; `0` hides it.
 
-If the configuration file is missing, the module uses `enabled = 1`, `pass_percent = 10`, and `show_overlay = 1`. Invalid booleans, non-integer percentages, `NaN`, infinity, and percentages outside `0` to `100` cause initialization to fail closed; values are not rounded or clamped.
+If the configuration file is missing, the module uses the three defaults shown above. Invalid values make the module stay inactive instead of guessing what you intended.
 
-Fully restart the game after every configuration change. Sider hot reload (`Shift+R`) is unsupported: resident native hooks cannot be safely updated, disabled, or removed until the game process exits. Reloading an already active module intentionally fails its signature guard rather than pretending the old hooks disappeared. A fresh process started with `enabled = 0` can technically install the hooks if the file is changed to `1` and hot-reloaded, but that one-way transition is unsupported and unvalidated; use a full process restart only.
+Fully restart the game after every configuration change. Do not use Sider hot reload (`Shift+R`) for this module.
 
 ## Overlay
 
 The overlay reports:
 
-- `events`: intercepted setter calls;
-- `passed`: stock injury commits allowed;
-- `suppressed`: injury commits blocked;
-- `last-roll`: most recent pseudorandom value from `0` to `99`.
+- `events`: intercepted injury attempts;
+- `passed`: injuries allowed to proceed normally;
+- `suppressed`: injuries blocked;
+- `last-roll`: most recent random value from `0` to `99`.
 
-Counters are shared across both hook types and all affected players, and reset when the game process exits.
+Counters are shared across both injury types and all affected players, and reset when the game process exits.
+
+## Compatibility details
+
+| Component | Tested requirement |
+|---|---|
+| Game | SP Football Life 2026 |
+| Executable version | `FL_2026.exe` `26.2.0.3` |
+| Executable SHA-256 | `9EE0C30651E5E3C37E3D308FB8224F5FEA135CD8E929DEE2CDDCA6E041836281` |
+| Platform | Windows x64 |
+| Sider | `7.3.3` (`7.3.3.0` file version) |
+
+The SHA-256 is the authoritative build identifier; the version label alone is not sufficient. Other Football Life executables and all other Sider versions are untested. The installer refuses any executable hash or Sider file version other than the exact combination above. The module also validates wider byte signatures at both hook sites and fails closed if either does not match.
+
+PES 2021 is mentioned only to describe Football Life 26's technical foundation. This beta does not claim standalone PES 2021 compatibility.
+
+## Technical details
+
+The module temporarily patches the running game process. It does **not** modify the `FL_2026.exe` file, EDIT data, or a BAL save on disk.
+
+### Configuration and reload safeguards
+
+Invalid booleans, non-integer percentages, `NaN`, infinity, and percentages outside `0` to `100` cause initialization to fail closed; values are not rounded or clamped.
+
+Sider hot reload is unsupported because resident native hooks cannot be safely updated, disabled, or removed until the game process exits. Reloading an already active module intentionally fails its signature guard rather than pretending the old hooks disappeared. A fresh process started with `enabled = 0` can technically install the hooks if the file is changed to `1` and hot-reloaded, but that one-way transition is unsupported and unvalidated; use a full process restart only.
+
+### How the random filter works
+
+Each intercepted setter call advances one shared xorshift32 pseudorandom state and produces a draw from `0` to `99`. The state is initialized from the CPU timestamp counter on the first intercepted call, so a newly started game process receives a newly seeded sequence.
+
+With the default `pass_percent = 10`:
+
+- rolls `0` through `9` allow the stock injury commit;
+- rolls `10` through `99` suppress that commit.
+
+This is a nominal 10% pass chance per intercepted call. It is **not** an every-tenth-event counter, has no pity rule, and does not guarantee an exact 1-in-10 ratio in a short session. Both injury types and all affected players share the same pseudorandom sequence.
+
+In limited BAL testing, suppressing a player's first injury commit sometimes left that player effectively immune to later injury commits for the rest of the match. The engine-side cause is not fully proven, so the observed injury rate can be lower than the configured pass percentage.
 
 ## Validation status
 
