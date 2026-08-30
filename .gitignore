@@ -1,5 +1,6 @@
 # Generated release files
 /dist/
+/install-staging/
 
 # Local installer fixtures may contain linked or copied game binaries
 /test-runs/

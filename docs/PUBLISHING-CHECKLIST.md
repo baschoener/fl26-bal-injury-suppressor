@@ -23,6 +23,7 @@ Do not publish the `0.9.0-beta` archive until the applicable items below are com
 
 ## Installation and rollback
 
+- [x] Install the exact `v0.9.0-beta` release archive on the supported live setup; migrate the legacy entry and preserve its configuration byte-for-byte.
 - [x] Run a fresh automatic install against a clean fixture backed by the exact supported FL26 executable and Sider files.
 - [x] Run the installer a second time and confirm it is an idempotent no-op.
 - [x] Run `Uninstall.ps1` and confirm only the active entry is removed.
